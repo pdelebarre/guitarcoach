@@ -9,18 +9,22 @@
 /* Begin PBXBuildFile section */
 		75F20259454177727634DD84 /* PracticeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811C528293FD02F9D5EAD591 /* PracticeViewModel.swift */; };
 		80421CC2060D4AB558B91B3C /* PracticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D0CE064AA197A6BDE06D43 /* PracticeView.swift */; };
+		A1F0C0DE0000000000000004 /* FretboardOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0C0DE0000000000000003 /* FretboardOverlay.swift */; };
 		BD173A638673AD7E2154089C /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BE566F62670C35A4A75CE66 /* CameraManager.swift */; };
 		BDD8146943B5D7A3FC760F23 /* GuitarCoachApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 133B3B4A45013BFCCB1CE448 /* GuitarCoachApp.swift */; };
 		E09290DCC03E0595E2A0E486 /* HandPoseRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBA74D2A6880DA32FFAC1DA /* HandPoseRecognizer.swift */; };
+		A1F0C0DE0000000000000002 /* FrameAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0C0DE0000000000000001 /* FrameAnalyzer.swift */; };
 		E533BB97175294E2AC9CF7B7 /* CoachingEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 72549E9AF4F032C251C9CF6D /* CoachingEngine */; };
 		E972D608DE60912B5D1CB28B /* CameraPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39E2BB1F6F4959213EB43 /* CameraPreview.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0BBA74D2A6880DA32FFAC1DA /* HandPoseRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandPoseRecognizer.swift; sourceTree = "<group>"; };
+		A1F0C0DE0000000000000001 /* FrameAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameAnalyzer.swift; sourceTree = "<group>"; };
 		133B3B4A45013BFCCB1CE448 /* GuitarCoachApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuitarCoachApp.swift; sourceTree = "<group>"; };
 		458CBC71EED4375B12B9C7C8 /* CoachingEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; path = CoachingEngine; sourceTree = SOURCE_ROOT; };
 		50D0CE064AA197A6BDE06D43 /* PracticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeView.swift; sourceTree = "<group>"; };
+		A1F0C0DE0000000000000003 /* FretboardOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FretboardOverlay.swift; sourceTree = "<group>"; };
 		52AF963D0ED481D92C9CF8A1 /* GuitarCoach.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GuitarCoach.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6B79050DDBD3A95E2351A3A7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		811C528293FD02F9D5EAD591 /* PracticeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeViewModel.swift; sourceTree = "<group>"; };
@@ -53,6 +57,7 @@
 			isa = PBXGroup;
 			children = (
 				50D0CE064AA197A6BDE06D43 /* PracticeView.swift */,
+				A1F0C0DE0000000000000003 /* FretboardOverlay.swift */,
 				811C528293FD02F9D5EAD591 /* PracticeViewModel.swift */,
 			);
 			path = Practice;
@@ -70,6 +75,7 @@
 			isa = PBXGroup;
 			children = (
 				0BBA74D2A6880DA32FFAC1DA /* HandPoseRecognizer.swift */,
+				A1F0C0DE0000000000000001 /* FrameAnalyzer.swift */,
 			);
 			path = Perception;
 			sourceTree = "<group>";
@@ -173,7 +179,9 @@
 				E972D608DE60912B5D1CB28B /* CameraPreview.swift in Sources */,
 				BDD8146943B5D7A3FC760F23 /* GuitarCoachApp.swift in Sources */,
 				E09290DCC03E0595E2A0E486 /* HandPoseRecognizer.swift in Sources */,
+				A1F0C0DE0000000000000002 /* FrameAnalyzer.swift in Sources */,
 				80421CC2060D4AB558B91B3C /* PracticeView.swift in Sources */,
+				A1F0C0DE0000000000000004 /* FretboardOverlay.swift in Sources */,
 				75F20259454177727634DD84 /* PracticeViewModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

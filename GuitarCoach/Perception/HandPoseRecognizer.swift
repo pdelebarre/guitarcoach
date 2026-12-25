@@ -1,113 +1,70 @@
-import CoreImage
-import Foundation
-import Vision
 import CoachingEngine
+import CoreVideo
+import Vision
 
-/// Runs Vision hand-pose detection on a frame and converts image-space
-/// fingertip landmarks into neck-relative normalized coordinates.
-///
-/// For the M0 prototype the neck is approximated by a normalized crop of the
-/// frame (a centered band). Real neck-alignment geometry is a later milestone;
-/// this placeholder is the seam that must be validated with learners (see issue
-/// #8) and replaced by the reference-geometry pipeline.
+/// Runs Vision hand-pose detection and reports landmarks in image pixels with
+/// a top-left origin. It knows nothing about the guitar; placing the hand on
+/// the fretboard is the job of `NeckDetector` and `HandObservation`.
 struct HandPoseRecognizer {
-    struct Detection {
-        var observation: HandObservation
-        var handRotationDegrees: Double?
-        var detected: Bool
+    struct Hand: Sendable {
+        /// `nil` when the palm is too uncertain to guide the neck search.
+        var guide: HandGuide?
+        var fingertips: [ImageFingertip]
     }
 
-    private let neckReference: NeckReference
-    private let imageToNeck: ImageToNeckMapper
+    private typealias Joint = VNHumanHandPoseObservation.JointName
 
-    init(neckReference: NeckReference = NeckReference(visibleFrets: 4),
-         imageToNeck: ImageToNeckMapper = .defaultPortrait) {
-        self.neckReference = neckReference
-        self.imageToNeck = imageToNeck
-    }
+    private static let minJointConfidence: Float = 0.3
+    private static let tips: [(Finger, Joint)] = [
+        (.index, .indexTip), (.middle, .middleTip), (.ring, .ringTip), (.pinky, .littleTip)
+    ]
+    private static let chains: [[Joint]] = [
+        [.wrist, .thumbCMC, .thumbMP, .thumbIP, .thumbTip],
+        [.wrist, .indexMCP, .indexPIP, .indexDIP, .indexTip],
+        [.wrist, .middleMCP, .middlePIP, .middleDIP, .middleTip],
+        [.wrist, .ringMCP, .ringPIP, .ringDIP, .ringTip],
+        [.wrist, .littleMCP, .littlePIP, .littleDIP, .littleTip],
+        [.indexMCP, .middleMCP, .ringMCP, .littleMCP]
+    ]
 
-    /// Processes a pixel buffer and returns the hand observation plus an
-    /// estimated rotation, or `nil` when no hand is found.
-    ///
-    /// - Parameter orientation: The EXIF orientation matching the current
-    ///   device orientation. The caller (PracticeViewModel) is responsible
-    ///   for mapping from device rotation.
-    func detect(in pixelBuffer: CVPixelBuffer,
-                orientation: CGImagePropertyOrientation = .up) -> Detection? {
+    /// Finds up to two hands, because the strumming hand is often in view too.
+    /// The buffer must already be upright; `CameraManager` guarantees that.
+    func hands(in pixelBuffer: CVPixelBuffer) throws -> [Hand] {
         let request = VNDetectHumanHandPoseRequest()
-        request.maximumHandCount = 1
+        request.maximumHandCount = 2
+        try VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up).perform([request])
 
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer,
-                                             orientation: orientation)
-        do {
-            try handler.perform([request])
-        } catch {
-            return Detection(observation: HandObservation(fingertips: []),
-                             handRotationDegrees: nil,
-                             detected: false)
-        }
-
-        guard let observation = request.results?.first else {
-            return Detection(observation: HandObservation(fingertips: []),
-                             handRotationDegrees: nil,
-                             detected: false)
-        }
-
-        let fingerMap: [(Finger, VNHumanHandPoseObservation.JointName)] = [
-            (.index, .indexTip),
-            (.middle, .middleTip),
-            (.ring, .ringTip),
-            (.pinky, .littleTip)
-        ]
-
-        var fingertips: [ObservedFingertip] = []
-        do {
-            for (finger, joint) in fingerMap {
-                let point = try observation.recognizedPoint(joint)
-                guard point.confidence > 0.3 else { continue }
-                let neckPoint = imageToNeck.map(point.location)
-                fingertips.append(ObservedFingertip(
-                    finger: finger,
-                    x: neckPoint.x,
-                    y: neckPoint.y,
-                    confidence: Double(point.confidence)
-                ))
+        let width = Double(CVPixelBufferGetWidth(pixelBuffer))
+        let height = Double(CVPixelBufferGetHeight(pixelBuffer))
+        return try (request.results ?? []).map { observation in
+            var points: [Joint: ImagePoint] = [:]
+            var confidences: [Joint: Double] = [:]
+            for (joint, point) in try observation.recognizedPoints(.all)
+            where point.confidence > Self.minJointConfidence {
+                // Vision's origin is bottom-left; everything else here is top-left.
+                points[joint] = ImagePoint(x: Double(point.location.x) * width,
+                                           y: (1 - Double(point.location.y)) * height)
+                confidences[joint] = Double(point.confidence)
             }
-        } catch {
-            // fall through with whatever we captured
+            let fingertips = Self.tips.compactMap { finger, joint in
+                points[joint].map {
+                    ImageFingertip(finger: finger, point: $0, confidence: confidences[joint] ?? 0)
+                }
+            }
+            return Hand(guide: Self.guide(from: points, fingertips: fingertips), fingertips: fingertips)
         }
-
-        return Detection(observation: HandObservation(fingertips: fingertips),
-                         handRotationDegrees: estimateRotation(from: observation),
-                         detected: true)
     }
 
-    private func estimateRotation(from observation: VNHumanHandPoseObservation) -> Double? {
-        // Rough rotation from index MCP to wrist; a coarse stand-in until the
-        // neck-alignment model lands. Returns degrees.
-        guard let indexMCP = try? observation.recognizedPoint(.indexMCP),
-              let wrist = try? observation.recognizedPoint(.wrist),
-              indexMCP.confidence > 0.3, wrist.confidence > 0.3 else {
-            return nil
+    private static func guide(from points: [Joint: ImagePoint], fingertips: [ImageFingertip]) -> HandGuide? {
+        guard let wrist = points[.wrist], let index = points[.indexMCP],
+              let middle = points[.middleMCP], let little = points[.littleMCP] else { return nil }
+        let bones = chains.flatMap { chain in
+            zip(chain, chain.dropFirst()).compactMap { a, b -> (ImagePoint, ImagePoint)? in
+                guard let from = points[a], let to = points[b] else { return nil }
+                return (from, to)
+            }
         }
-        let dx = indexMCP.location.x - wrist.location.x
-        let dy = indexMCP.location.y - wrist.location.y
-        return Double(atan2(dy, dx)) * 180.0 / .pi
-    }
-}
-
-/// Maps Vision normalized image coordinates (origin bottom-left) into
-/// neck-relative normalized coordinates for the prototype's centered-band crop.
-struct ImageToNeckMapper {
-    /// The normalized (0...1) band of the frame assumed to contain the neck:
-    /// (xMin, xMax, yMin, yMax) in image coordinates.
-    let crop: CGRect
-
-    static let defaultPortrait = ImageToNeckMapper(crop: CGRect(x: 0.05, y: 0.1, width: 0.9, height: 0.5))
-
-    func map(_ point: CGPoint) -> CGPoint {
-        let nx = (point.x - crop.minX) / crop.width
-        let ny = (point.y - crop.minY) / crop.height
-        return CGPoint(x: min(max(nx, 0), 1), y: min(max(ny, 0), 1))
+        return HandGuide(wrist: wrist, indexKnuckle: index, middleKnuckle: middle, littleKnuckle: little,
+                         fingertips: fingertips.map(\.point), bones: bones)
     }
 }

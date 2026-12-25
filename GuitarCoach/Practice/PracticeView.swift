@@ -8,7 +8,12 @@ struct PracticeView: View {
             Color.black.ignoresSafeArea()
 
             if model.canUseCamera {
-                CameraPreview(session: model.camera.session)
+                CameraPreview(session: model.camera.session) { model.camera.setOrientation($0) }
+                    .overlay {
+                        if let analysis = model.analysis {
+                            FretboardOverlay(analysis: analysis, chord: model.currentChord)
+                        }
+                    }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) { controlsOverlay }
                     .overlay(alignment: .top) { guidanceOverlay }
@@ -33,7 +38,7 @@ struct PracticeView: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .shadow(radius: 4)
-                .accessibilityLabel("Coaching guidance")
+                .accessibilityLabel("Coaching guidance: \(model.primaryMessage)")
 
             if model.allMessages.count > 1 {
                 VStack(alignment: .leading, spacing: 4) {

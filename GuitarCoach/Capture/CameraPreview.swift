@@ -2,80 +2,75 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// A `UIViewRepresentable` that renders the camera preview and automatically
-/// rotates to match device orientation.
+/// Shows the camera and keeps it upright in the interface. Reports the
+/// orientation it uses, so that analysed frames are rotated the same way and
+/// overlays line up with the picture.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    let onOrientationChange: (AVCaptureVideoOrientation) -> Void
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.backgroundColor = .black
-        view.session = session
+        view.previewLayer?.videoGravity = .resizeAspect
+        view.previewLayer?.session = session
+        view.onOrientationChange = onOrientationChange
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
-        uiView.session = session
+        uiView.onOrientationChange = onOrientationChange
     }
 
     final class PreviewView: UIView {
-        var session: AVCaptureSession? {
-            get { (layer as! AVCaptureVideoPreviewLayer).session }
-            set { (layer as! AVCaptureVideoPreviewLayer).session = newValue }
+        var onOrientationChange: ((AVCaptureVideoOrientation) -> Void)?
+        private var reported: AVCaptureVideoOrientation?
+
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+
+        var previewLayer: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            // Turning from one landscape side to the other does not trigger a
+            // layout pass, so listen for device rotation as well.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(deviceRotated),
+                name: UIDevice.orientationDidChangeNotification, object: nil
+            )
         }
 
-        override class var layerClass: AnyClass {
-            AVCaptureVideoPreviewLayer.self
-        }
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
 
-        private var orientationObserver: NSObjectProtocol?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-
-            if window != nil {
-                startOrientationObservation()
-            } else {
-                stopOrientationObservation()
-            }
-        }
-
-        private func startOrientationObservation() {
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            orientationObserver = NotificationCenter.default.addObserver(
-                forName: UIDevice.orientationDidChangeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                self?.updateOrientation()
-            }
+        override func layoutSubviews() {
+            super.layoutSubviews()
             updateOrientation()
         }
 
-        private func stopOrientationObservation() {
-            if let observer = orientationObserver {
-                NotificationCenter.default.removeObserver(observer)
+        @objc private func deviceRotated() {
+            // The interface orientation settles shortly after the device one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.updateOrientation()
             }
-            orientationObserver = nil
-            UIDevice.current.endGeneratingDeviceOrientationNotifications()
         }
 
         private func updateOrientation() {
-            guard let connection = (layer as? AVCaptureVideoPreviewLayer)?.connection,
-                  connection.isVideoOrientationSupported
-            else { return }
-
-            switch UIDevice.current.orientation {
-            case .portrait:
-                connection.videoOrientation = .portrait
-            case .portraitUpsideDown:
-                connection.videoOrientation = .portraitUpsideDown
-            case .landscapeLeft:
-                connection.videoOrientation = .landscapeRight
-            case .landscapeRight:
-                connection.videoOrientation = .landscapeLeft
-            default:
-                break
+            guard let interface = window?.windowScene?.interfaceOrientation else { return }
+            let orientation: AVCaptureVideoOrientation
+            switch interface {
+            case .portraitUpsideDown: orientation = .portraitUpsideDown
+            case .landscapeLeft: orientation = .landscapeLeft
+            case .landscapeRight: orientation = .landscapeRight
+            default: orientation = .portrait
+            }
+            if let connection = previewLayer?.connection, connection.isVideoOrientationSupported,
+               connection.videoOrientation != orientation {
+                connection.videoOrientation = orientation
+            }
+            if reported != orientation {
+                reported = orientation
+                onOrientationChange?(orientation)
             }
         }
     }

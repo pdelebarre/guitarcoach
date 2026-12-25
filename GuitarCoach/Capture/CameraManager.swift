@@ -1,17 +1,12 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import Observation
-import UIKit
 
-/// Owns the AVFoundation capture session lifecycle for the prototype. Emits
-/// downscaled sample buffers in real time; raw frames are processed in memory
-/// and never stored.
-///
-/// Uses the front camera with mirrored output so raw buffers match the preview.
-/// Automatically adjusts orientation when the device rotates.
+/// Owns the AVFoundation capture session. Uses the front camera, mirrored like
+/// the preview. Frames are processed in memory and never stored.
 @MainActor
 @Observable
-final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraManager {
     enum State: Equatable, Sendable {
         case idle
         case permissionDenied
@@ -20,148 +15,111 @@ final class CameraManager: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     private(set) var state: State = .idle
-    private(set) var currentOrientation: AVCaptureVideoOrientation = .portrait
-    let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.pdelebarre.guitarcoach.capture")
-    private var onSampleBuffer: ((CMSampleBuffer) -> Void)?
-    private var isConfigured = false
-    private var videoOutputConnection: AVCaptureConnection?
-    private var orientationObserver: NSObjectProtocol?
+    @ObservationIgnored private let pipeline = CapturePipeline()
 
-    override init() {
-        super.init()
-    }
+    var session: AVCaptureSession { pipeline.session }
 
     func requestAccess() async {
-        let granted = await AVCaptureDevice.requestAccess(for: .video)
-        if granted {
-            sessionQueue.async { [weak self] in
-                self?.configure()
-            }
-        } else {
+        if await !AVCaptureDevice.requestAccess(for: .video) {
             state = .permissionDenied
         }
     }
 
-    /// Starts the session and delivers sample buffers to `onSampleBuffer`.
-    func start(onSampleBuffer: @escaping (CMSampleBuffer) -> Void) async {
-        self.onSampleBuffer = onSampleBuffer
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-            self.configure()
-            self.session.startRunning()
-        }
-        startOrientationObservation()
+    /// Starts the session. `onFrame` runs on the capture queue; while it is
+    /// busy, late frames are dropped instead of piling up.
+    func start(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) async {
+        state = await pipeline.start(onFrame: onFrame)
     }
 
     func stop() {
-        stopOrientationObservation()
-        sessionQueue.async { [weak self] in
-            self?.session.stopRunning()
+        pipeline.stop()
+        if state == .running { state = .idle }
+    }
+
+    /// Rotates frames so that they are upright in the interface. Must be the
+    /// orientation the preview uses, so that overlays line up.
+    func setOrientation(_ orientation: AVCaptureVideoOrientation) {
+        pipeline.setOrientation(orientation)
+    }
+}
+
+/// The queue-confined half of the camera: everything here except `session`
+/// is only touched on `queue`.
+private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.pdelebarre.guitarcoach.capture", qos: .userInitiated)
+    private var onFrame: (@Sendable (CMSampleBuffer) -> Void)?
+    private var connection: AVCaptureConnection?
+    private var orientation = AVCaptureVideoOrientation.portrait
+
+    func start(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) async -> CameraManager.State {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                self.onFrame = onFrame
+                if connection == nil, let problem = configure() {
+                    continuation.resume(returning: .failed(problem))
+                    return
+                }
+                session.startRunning()
+                continuation.resume(returning: .running)
+            }
         }
     }
 
-    private func configure() {
-        guard !isConfigured else { return }
+    func stop() {
+        queue.async { [self] in
+            session.stopRunning()
+            onFrame = nil
+        }
+    }
+
+    func setOrientation(_ orientation: AVCaptureVideoOrientation) {
+        queue.async { [self] in
+            self.orientation = orientation
+            if let connection, connection.isVideoOrientationSupported {
+                connection.videoOrientation = orientation
+            }
+        }
+    }
+
+    /// Returns a problem description, or `nil` on success.
+    private func configure() -> String? {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-
         session.sessionPreset = .high
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
-            setState(.failed("no_camera"))
-            return
+            return "no_camera"
         }
-
-        do {
-            let input = try AVCaptureDeviceInput(device: device)
-            if session.canAddInput(input) {
-                session.addInput(input)
-            }
-        } catch {
-            setState(.failed("input_error"))
-            return
+        guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            return "input_error"
         }
+        session.addInput(input)
 
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
-        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
-        output.setSampleBufferDelegate(self, queue: sessionQueue)
-        if session.canAddOutput(output) {
-            session.addOutput(output)
+        // The first plane of this format is the brightness image the neck
+        // detector needs, so no colour conversion is required.
+        output.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        ]
+        output.setSampleBufferDelegate(self, queue: queue)
+        guard session.canAddOutput(output) else { return "output_error" }
+        session.addOutput(output)
+        guard let connection = output.connection(with: .video) else { return "output_error" }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = true
         }
-
-        // Mirror the output for front camera so raw buffers match the preview.
-        if let connection = output.connection(with: .video) {
-            if connection.isVideoMirroringSupported {
-                connection.isVideoMirrored = true
-            }
-            connection.videoOrientation = currentOrientation
-            videoOutputConnection = connection
+        if connection.isVideoOrientationSupported {
+            connection.videoOrientation = orientation
         }
-
-        isConfigured = true
+        self.connection = connection
+        return nil
     }
 
-    nonisolated func captureOutput(
-        _ output: AVCaptureOutput,
-        didOutput sampleBuffer: CMSampleBuffer,
-        from connection: AVCaptureConnection
-    ) {
-        Task { @MainActor [weak self] in
-            self?.onSampleBuffer?(sampleBuffer)
-        }
-    }
-
-    /// Updates `state`, hopping onto the main actor. Safe to call from the
-    /// background capture queue.
-    private nonisolated func setState(_ newState: State) {
-        Task { @MainActor [weak self] in
-            self?.state = newState
-        }
-    }
-
-    // MARK: - Orientation
-
-    /// Converts device orientation to the front-mirrored video orientation.
-    /// Mirrored output already compensates for the front camera, so the
-    /// standard (back-camera) mapping is correct here.
-    private static func videoOrientation(from deviceOrientation: UIDeviceOrientation) -> AVCaptureVideoOrientation? {
-        switch deviceOrientation {
-        case .portrait: .portrait
-        case .portraitUpsideDown: .portraitUpsideDown
-        case .landscapeLeft: .landscapeLeft
-        case .landscapeRight: .landscapeRight
-        default: nil // faceUp, faceDown, unknown — keep current value
-        }
-    }
-
-    private func startOrientationObservation() {
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        orientationObserver = NotificationCenter.default.addObserver(
-            forName: UIDevice.orientationDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.onOrientationChange()
-        }
-        // Capture initial orientation
-        onOrientationChange()
-    }
-
-    private func stopOrientationObservation() {
-        if let observer = orientationObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        orientationObserver = nil
-        UIDevice.current.endGeneratingDeviceOrientationNotifications()
-    }
-
-    private func onOrientationChange() {
-        guard let newOrientation = Self.videoOrientation(from: UIDevice.current.orientation) else { return }
-        currentOrientation = newOrientation
-        sessionQueue.async { [weak self] in
-            self?.videoOutputConnection?.videoOrientation = newOrientation
-        }
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        onFrame?(sampleBuffer)
     }
 }
