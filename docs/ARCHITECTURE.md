@@ -46,6 +46,21 @@ Use a feature-oriented modular layout: `Practice`, `Curriculum`, `CoachingEngine
 5. Compare the estimated configuration with the exercise target and emit evidence objects, never UI strings.
 6. Rank evidence using confidence, persistence across frames, and pedagogical severity; the UI renders the selected cue.
 
+### How strings and frets are found
+
+| Step | Where | Notes |
+| --- | --- | --- |
+| Upright, mirrored frames | `CameraManager`, `CameraPreview` | Preview and frames share one orientation, so overlays line up |
+| Hand landmarks | `HandPoseRecognizer` | Up to two hands, in image pixels |
+| Neck search, about 4 times a second | `NeckDetector` | The hand gives position, scale, nut direction and high-E side, for mirrored views and left-handed players too |
+| Fret numbering | `FretNumbering` | Spacing alone cannot tell fret 3 from fret 4; the nut and the inlays (3, 5, 7, 9) can |
+| Steadying | `NeckTracker` | Holds through short dropouts and remembers fret numbers when the hand covers the nut |
+| Finger to string and fret | `FretboardGeometry`, `HandObservation(fingertips:on:)` | Fingers off the fretboard are left out, not snapped to the nearest string |
+
+`NeckDetector` returns a failure instead of a guessed grid. Corrections are given only when `fretNumbersKnown` is true.
+
+Known limits: six-string guitars only; strings lost in dim light or far away are reported as not found; a fingertip is placed where it appears in the picture, so a camera at a steep angle shifts it toward a neighbouring string.
+
 ## Cloud boundary
 
 CloudKit private database holds account profile, curriculum progress, and opt-in teacher-share summaries. It does not receive camera frames. If a future diagnostic-upload feature is added, put it behind an explicit consent flow, encrypt objects in transit and at rest, set retention controls, and isolate it from ordinary progress sync.

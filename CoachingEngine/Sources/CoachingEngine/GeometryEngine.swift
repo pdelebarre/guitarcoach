@@ -15,9 +15,12 @@ public struct GeometryEngine: Sendable {
         reference: NeckReference,
         handRotationDegrees: Double? = nil
     ) -> Feedback {
-        // Confidence gating: if any observed fingertip is too uncertain, refuse
-        // to emit a correction and ask for repositioning.
-        if observation.fingertips.contains(where: { $0.confidence < reference.minConfidence }) {
+        // Confidence gating: if a fingertip this chord needs is too uncertain,
+        // refuse to emit a correction and ask for repositioning. Fingers the
+        // chord does not use are often tucked away and must not block feedback.
+        if observation.fingertips.contains(where: {
+            $0.confidence < reference.minConfidence && target.target(for: $0.finger) != nil
+        }) {
             return Feedback(cues: [.lowConfidence(reason: "hand_or_occlusion")])
         }
 

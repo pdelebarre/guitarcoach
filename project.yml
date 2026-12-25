@@ -22,6 +22,8 @@ targets:
         NSCameraUsageDescription: "GuitarCoach uses the camera to show you where to place your fingers on the guitar neck. Frames are processed on-device and are never stored."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
