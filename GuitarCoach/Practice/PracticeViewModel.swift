@@ -17,6 +17,14 @@ final class PracticeViewModel {
     private(set) var feedback = Feedback(cues: [])
     private(set) var analysis: FrameAnalysis?
     private(set) var isMonitoring = false
+    /// The learner said the fret numbers are wrong and will tap the nut.
+    private(set) var isAwaitingNut = false
+    private var nutTapMissed = false
+
+    var areFretsNumbered: Bool { analysis?.neck?.fretNumbersKnown == true }
+
+    /// The neck is on screen and a tap on the nut would number its frets.
+    var canSetNut: Bool { analysis?.neck?.fretNumbersKnown == false }
 
     var canUseCamera: Bool {
         camera.state != .permissionDenied
@@ -52,6 +60,8 @@ final class PracticeViewModel {
         camera.stop()
         analyzer.reset()
         analysis = nil
+        isAwaitingNut = false
+        nutTapMissed = false
         feedback = Feedback(cues: [])
     }
 
@@ -61,9 +71,35 @@ final class PracticeViewModel {
         currentChord = all[(currentIndex + 1) % all.count]
     }
 
+    /// Handles a tap at `point`, in image pixels. Ignored unless the app is
+    /// asking for the nut, so a stray touch cannot renumber the frets.
+    func tapFretboard(at point: ImagePoint) {
+        guard canSetNut else { return }
+        nutWasSet(analyzer.setNut(at: point))
+    }
+
+    /// The same without aiming, for assistive technologies.
+    func moveNut(by frets: Int) {
+        guard analysis?.neck != nil else { return }
+        nutWasSet(analyzer.moveNut(by: frets))
+    }
+
+    /// Asks for the nut when the fret numbers are wrong, or cancels that.
+    func toggleAwaitingNut() {
+        isAwaitingNut.toggle()
+        nutTapMissed = false
+        analyzer.setAwaitingNut(isAwaitingNut)
+    }
+
+    private func nutWasSet(_ success: Bool) {
+        nutTapMissed = !success
+        if success { isAwaitingNut = false }
+    }
+
     private func show(_ analysis: FrameAnalysis) {
         guard isMonitoring else { return }
         self.analysis = analysis
+        if !canSetNut { nutTapMissed = false }
         let next: Feedback
         if let problem = analysis.problem {
             next = Feedback(cues: [.lowConfidence(reason: Self.reason(for: problem))])
@@ -107,7 +143,9 @@ final class PracticeViewModel {
             case "frets_not_found":
                 return "I can see the strings but not the frets. Show more of the neck and avoid glare."
             case "nut_not_visible":
-                return "I found the neck. Show the headstock end so I can count the frets."
+                return nutTapMissed
+                    ? "That spot can't be the nut. Tap the bar where the strings meet the headstock."
+                    : "I found the neck. Tap the nut, the bar where the strings meet the headstock."
             default:
                 return "I can't see your hand clearly. Reposition it in the frame."
             }

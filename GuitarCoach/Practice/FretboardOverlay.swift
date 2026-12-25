@@ -9,13 +9,10 @@ struct FretboardOverlay: View {
 
     var body: some View {
         Canvas { context, size in
-            guard analysis.imageSize.width > 0, analysis.imageSize.height > 0 else { return }
-            // Same fit as the preview layer (.resizeAspect).
-            let scale = min(size.width / analysis.imageSize.width, size.height / analysis.imageSize.height)
-            let dx = (size.width - analysis.imageSize.width * scale) / 2
-            let dy = (size.height - analysis.imageSize.height * scale) / 2
+            guard let fit = AspectFit(image: analysis.imageSize, view: size) else { return }
             func place(_ p: ImagePoint) -> CGPoint {
-                CGPoint(x: dx + p.x * scale, y: dy + p.y * scale)
+                let point = fit.viewPoint(for: p)
+                return CGPoint(x: point.x, y: point.y)
             }
 
             if let neck = analysis.neck {
@@ -79,5 +76,13 @@ struct FretboardOverlay: View {
             context.fill(dot, with: .color(.blue.opacity(0.75)))
             context.draw(Text("\(target.finger.rawValue)").font(.caption.bold()).foregroundStyle(.white), at: c)
         }
+    }
+}
+
+extension AspectFit {
+    /// Matches the preview layer, which uses `.resizeAspect`.
+    init?(image: CGSize, view: CGSize) {
+        self.init(imageWidth: image.width, imageHeight: image.height,
+                  viewWidth: view.width, viewHeight: view.height)
     }
 }

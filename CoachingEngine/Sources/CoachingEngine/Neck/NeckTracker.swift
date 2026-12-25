@@ -5,6 +5,9 @@ import Foundation
 /// Holds the last good neck through short dropouts, ignores one-off outliers,
 /// and carries fret numbers over from a frame where the nut or the inlays were
 /// clear to later frames where the hand covers them.
+///
+/// The learner can also point at the nut. That outranks the detector's own
+/// numbering for as long as the neck is not lost.
 public struct NeckTracker: Sendable {
     /// How long a neck stays valid without a new detection, in seconds.
     public let holdTime: Double
@@ -19,6 +22,19 @@ public struct NeckTracker: Sendable {
     private var pending: NeckDetection?
     /// How sure we are of the current fret numbers.
     private var numberingVotes = 0
+    /// The current fret numbers come from the learner.
+    private var nutIsConfirmed = false
+
+    /// While true, automatic fret numbers are ignored until the learner points
+    /// at the nut. Set it when they say the numbers are wrong.
+    public var isAwaitingNut = false {
+        didSet {
+            guard isAwaitingNut else { return }
+            nutIsConfirmed = false
+            numberingVotes = 0
+            current = current?.renumbered(by: 0, known: false)
+        }
+    }
 
     public init(holdTime: Double = 1.5, minConfidence: Double = 0.6) {
         self.holdTime = holdTime
@@ -41,13 +57,36 @@ public struct NeckTracker: Sendable {
         return current
     }
 
-    private mutating func reset() {
+    /// Forgets the neck, for example when the picture was rotated.
+    public mutating func reset() {
+        lastFailure = nil
+        lastSeen = -.infinity
+        nutIsConfirmed = false
         current = nil
         pending = nil
         numberingVotes = 0
     }
 
-    private mutating func accept(_ detection: NeckDetection, at time: Double) {
+    /// Numbers the frets from a point on the nut, in image pixels. Returns
+    /// false when there is no neck there, or too few frets on its body side for
+    /// the point to be the nut.
+    public mutating func setNut(at point: ImagePoint) -> Bool {
+        guard let position = current?.geometry.position(at: point),
+              position.string > -1, position.string < 8 else { return false }
+        return moveNut(by: Int(position.fret.rounded()))
+    }
+
+    /// Moves the nut by whole frets, positive toward the body.
+    public mutating func moveNut(by frets: Int) -> Bool {
+        guard let neck = current, neck.visibleFrets.upperBound - frets >= 3 else { return false }
+        current = neck.renumbered(by: -frets, known: true)
+        nutIsConfirmed = true
+        isAwaitingNut = false
+        return true
+    }
+
+    private mutating func accept(_ found: NeckDetection, at time: Double) {
+        let detection = isAwaitingNut ? found.renumbered(by: 0, known: false) : found
         guard let previous = current else {
             current = detection
             numberingVotes = detection.fretNumbersKnown ? 1 : 0
@@ -55,6 +94,9 @@ public struct NeckTracker: Sendable {
             return
         }
         guard let shift = Self.fretShift(from: previous, to: detection) else {
+            // Numbers from the learner cannot be carried over to another place,
+            // so keep them until the neck they belong to is really gone.
+            guard !nutIsConfirmed else { return }
             // Somewhere else entirely: believe it only when seen twice.
             if let pending, Self.fretShift(from: pending, to: detection) != nil {
                 current = detection
@@ -68,7 +110,7 @@ public struct NeckTracker: Sendable {
         }
         pending = nil
         lastSeen = time
-        if detection.fretNumbersKnown {
+        if detection.fretNumbersKnown, !nutIsConfirmed {
             if !previous.fretNumbersKnown {
                 current = detection
                 numberingVotes = 1

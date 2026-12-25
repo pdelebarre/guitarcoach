@@ -23,7 +23,7 @@ Within 90 seconds, a learner selects a chord, aligns their fretting hand in the 
 
 ### Vision coaching
 
-1. Use the rear camera preview with a setup overlay for distance, rotation, lighting, and hand visibility.
+1. Use the front camera preview, so the learner sees the screen while playing, with a setup overlay for distance, rotation, lighting, and hand visibility.
 2. Detect a fretting hand, key hand landmarks, guitar neck region, and fret/string reference geometry.
 3. Estimate each fingertip's string/fret cell and report a confidence level.
 4. Classify only bounded, explainable cues in MVP: wrong fret, wrong string, finger too far from fret, missing finger, excessive hand rotation, and occlusion/low confidence.

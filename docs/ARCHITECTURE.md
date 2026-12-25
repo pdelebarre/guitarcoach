@@ -53,8 +53,8 @@ Use a feature-oriented modular layout: `Practice`, `Curriculum`, `CoachingEngine
 | Upright, mirrored frames | `CameraManager`, `CameraPreview` | Preview and frames share one orientation, so overlays line up |
 | Hand landmarks | `HandPoseRecognizer` | Up to two hands, in image pixels |
 | Neck search, about 4 times a second | `NeckDetector` | The hand gives position, scale, nut direction and high-E side, for mirrored views and left-handed players too |
-| Fret numbering | `FretNumbering` | Spacing alone cannot tell fret 3 from fret 4; the nut and the inlays (3, 5, 7, 9) can |
-| Steadying | `NeckTracker` | Holds through short dropouts and remembers fret numbers when the hand covers the nut |
+| Fret numbering | `FretNumbering` | Spacing alone cannot tell fret 3 from fret 4; the nut and the inlays (3, 5, 7, 9) can. When neither is clear, or the numbers are wrong, the learner taps the nut |
+| Steadying | `NeckTracker` | Holds through short dropouts and remembers fret numbers when the hand covers the nut. A tapped nut outranks the detector until the neck is lost |
 | Finger to string and fret | `FretboardGeometry`, `HandObservation(fingertips:on:)` | Fingers off the fretboard are left out, not snapped to the nearest string |
 
 `NeckDetector` returns a failure instead of a guessed grid. Corrections are given only when `fretNumbersKnown` is true.

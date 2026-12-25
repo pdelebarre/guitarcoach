@@ -1,3 +1,4 @@
+import CoachingEngine
 import SwiftUI
 
 struct PracticeView: View {
@@ -14,6 +15,7 @@ struct PracticeView: View {
                             FretboardOverlay(analysis: analysis, chord: model.currentChord)
                         }
                     }
+                    .overlay { nutTapArea }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) { controlsOverlay }
                     .overlay(alignment: .top) { guidanceOverlay }
@@ -54,17 +56,59 @@ struct PracticeView: View {
         .padding()
         .frame(maxWidth: .infinity)
         .background(.black.opacity(0.35))
+        // The nut may be behind this text; let taps through.
+        .allowsHitTesting(false)
+    }
+
+    /// Covers the camera picture and turns a tap into a point on it.
+    private var nutTapArea: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard let analysis = model.analysis,
+                          let fit = AspectFit(image: analysis.imageSize, view: geometry.size) else { return }
+                    model.tapFretboard(at: fit.imagePoint(at: ImagePoint(x: location.x, y: location.y)))
+                }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Nut position")
+        .accessibilityValue(model.areFretsNumbered ? "Set" : "Not set")
+        .accessibilityHint("Moves the nut by one fret: up toward the body, down toward the headstock.")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.moveNut(by: 1)
+            case .decrement: model.moveNut(by: -1)
+            @unknown default: break
+            }
+        }
+        .accessibilityHidden(model.analysis?.neck == nil)
     }
 
     private var controlsOverlay: some View {
-        Button(action: model.cycleChord) {
-            Label("Next chord", systemImage: "arrow.triangle.2.circlepath")
-                .font(.headline)
-                .padding()
-                .background(.ultraThinMaterial, in: Capsule())
+        VStack(spacing: 12) {
+            if model.isAwaitingNut || model.areFretsNumbered {
+                Button(action: model.toggleAwaitingNut) {
+                    Label(model.isAwaitingNut ? "Cancel" : "Wrong fret numbers?",
+                          systemImage: model.isAwaitingNut ? "xmark" : "hand.tap")
+                        .font(.subheadline)
+                        .padding(.horizontal)
+                        .padding(.vertical, 12)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .accessibilityHint(model.isAwaitingNut
+                    ? "Goes back to automatic fret numbers."
+                    : "Lets you tap the nut to number the frets yourself.")
+            }
+            Button(action: model.cycleChord) {
+                Label("Next chord", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.headline)
+                    .padding()
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .accessibilityHint("Moves to the next chord in the starter path.")
         }
         .padding(.bottom, 32)
-        .accessibilityHint("Moves to the next chord in the starter path.")
     }
 
     private var permissionDeniedView: some View {
