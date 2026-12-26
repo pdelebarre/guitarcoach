@@ -33,10 +33,15 @@ final class FrameAnalyzer: @unchecked Sendable {
         var imageSize = CGSize.zero
         var isSearching = false
         var lastSearch = -Double.infinity
+        var lastGuide: HandGuide?
+        var lastGuideTime = -Double.infinity
     }
 
     /// Shortest time between two neck searches, in seconds.
     private static let searchInterval = 0.25
+    /// How long the last hand keeps guiding the search after it left the
+    /// picture, so that lifting the hand does not lose the neck.
+    private static let guideLifetime = 20.0
 
     private let recognizer = HandPoseRecognizer()
     private let detector = NeckDetector()
@@ -65,10 +70,13 @@ final class FrameAnalyzer: @unchecked Sendable {
 
         let hand = frettingHand(among: hands, on: neck)
         let problem: FrameAnalysis.Problem?
-        if hand == nil {
+        if let neck, !neck.fretNumbersKnown {
+            // Comes first: the nut can be tapped without a hand on the neck.
+            problem = .fretNumbersUnknown
+        } else if hand == nil {
             problem = .noHand
-        } else if let neck {
-            problem = neck.fretNumbersKnown ? nil : .fretNumbersUnknown
+        } else if neck != nil {
+            problem = nil
         } else {
             problem = .neck(failure ?? .stringsNotFound)
         }
@@ -77,39 +85,65 @@ final class FrameAnalyzer: @unchecked Sendable {
 
     /// Forgets the neck, for example when the session stops.
     func reset() {
-        state.withLock { $0.tracker = NeckTracker() }
+        state.withLock { $0 = NeckState(isSearching: $0.isSearching) }
+    }
+
+    /// Numbers the frets from a tap on the nut, in image pixels. Returns false
+    /// when the tap cannot be the nut.
+    func setNut(at point: ImagePoint) -> Bool {
+        state.withLock { $0.tracker.setNut(at: point) }
+    }
+
+    /// Moves the nut by whole frets, positive toward the body.
+    func moveNut(by frets: Int) -> Bool {
+        state.withLock { $0.tracker.moveNut(by: frets) }
+    }
+
+    /// Ignores automatic fret numbers until the nut is set, or stops doing so.
+    func setAwaitingNut(_ isAwaiting: Bool) {
+        state.withLock { $0.tracker.isAwaitingNut = isAwaiting }
     }
 
     private func startSearchIfIdle(_ pixelBuffer: CVPixelBuffer, size: CGSize, guides: [HandGuide], time: Double) {
-        let shouldStart = state.withLock { state in
+        let searchGuides: [HandGuide]? = state.withLock { state in
             if state.imageSize != size {
                 // The device was rotated; old positions mean nothing now.
-                state.tracker = NeckTracker()
+                state.tracker.reset()
+                state.lastGuide = nil
                 state.imageSize = size
             }
-            guard !state.isSearching, time - state.lastSearch >= Self.searchInterval else { return false }
-            if guides.isEmpty {
+            guard !state.isSearching, time - state.lastSearch >= Self.searchInterval else { return nil }
+            state.lastSearch = time
+            var usable = guides
+            if usable.isEmpty, let last = state.lastGuide, time - state.lastGuideTime < Self.guideLifetime {
+                usable = [last.withoutHand]
+            }
+            guard !usable.isEmpty else {
                 state.tracker.update(with: .failure(.handNotUsable), at: time)
-                state.lastSearch = time
-                return false
+                return nil
             }
             state.isSearching = true
-            state.lastSearch = time
-            return true
+            return usable
         }
-        guard shouldStart else { return }
+        guard let searchGuides else { return }
         guard let image = GrayImage(luminanceOf: pixelBuffer) else {
             state.withLock { $0.isSearching = false }
             logger.error("Unsupported pixel format")
             return
         }
         neckQueue.async { [self] in
-            let results = guides.map { detector.detect(in: image, hand: $0) }
+            let results = searchGuides.map { detector.detect(in: image, hand: $0) }
             let result = Self.best(of: results)
+            // Remember the hand that led to this neck, not a strumming hand.
+            let guide = zip(guides, results).first { (try? $0.1.get()) == (try? result.get()) }?.0
             state.withLock { state in
                 state.isSearching = false
                 guard state.imageSize == size else { return }
                 state.tracker.update(with: result, at: time)
+                if let guide, case .success = result {
+                    state.lastGuide = guide
+                    state.lastGuideTime = time
+                }
             }
         }
     }

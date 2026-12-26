@@ -64,6 +64,81 @@ final class NeckTrackerTests: XCTestCase {
         XCTAssertNil(tracker.update(with: .success(detection(confidence: 0.4)), at: 0))
         XCTAssertEqual(tracker.lastFailure, .stringsNotFound)
     }
+
+    // MARK: - Tapping the nut
+
+    private func point(_ detection: NeckDetection, string: Double = 3.5, fret: Double) -> ImagePoint {
+        detection.geometry.imagePoint(for: .init(string: string, fret: fret))
+    }
+
+    func testTappingTheNutNumbersTheFrets() {
+        var tracker = NeckTracker()
+        // Counted two frets late: the real nut is at x = 100.
+        tracker.update(with: .success(detection(nutAt: 2, known: false)), at: 0)
+        // A finger is not exact; land a little beside the nut.
+        XCTAssertTrue(tracker.setNut(at: ImagePoint(x: 108, y: 220)))
+        XCTAssertEqual(tracker.current?.fretNumbersKnown, true)
+        XCTAssertEqual(nutX(tracker.current) ?? 0, 100, accuracy: 0.5)
+        XCTAssertEqual(tracker.current?.visibleFrets, 2...10)
+    }
+
+    func testTappedNutFollowsTheNeckAndOutranksTheDetector() {
+        var tracker = NeckTracker()
+        tracker.update(with: .success(detection(nutAt: 1, known: false)), at: 0)
+        XCTAssertTrue(tracker.setNut(at: ImagePoint(x: 100, y: 225)))
+        // The guitar drifts while the detector keeps insisting on fret 1.
+        for i in 1...10 {
+            tracker.update(with: .success(detection(shiftedBy: Double(i) * 6, nutAt: 1)), at: Double(i) * 0.25)
+        }
+        XCTAssertEqual(nutX(tracker.current) ?? 0, 160, accuracy: 0.5)
+    }
+
+    func testTapAwayFromTheNeckOrAtItsBodyEndIsRejected() {
+        var tracker = NeckTracker()
+        XCTAssertFalse(tracker.setNut(at: ImagePoint(x: 100, y: 220)), "no neck yet")
+        let start = detection(known: false)
+        tracker.update(with: .success(start), at: 0)
+        XCTAssertFalse(tracker.setNut(at: ImagePoint(x: 100, y: 500)))
+        XCTAssertFalse(tracker.setNut(at: point(start, fret: 8)))
+        XCTAssertEqual(tracker.current?.fretNumbersKnown, false)
+    }
+
+    func testAskingForTheNutIgnoresTheDetectorsNumbersUntilTheTap() {
+        var tracker = NeckTracker()
+        tracker.update(with: .success(detection(nutAt: 1)), at: 0)
+        tracker.isAwaitingNut = true
+        XCTAssertEqual(tracker.current?.fretNumbersKnown, false)
+        XCTAssertEqual(tracker.update(with: .success(detection(nutAt: 1)), at: 0.25)?.fretNumbersKnown, false)
+        // Also after the neck was lost and found again.
+        XCTAssertEqual(tracker.update(with: .success(detection(nutAt: 1)), at: 9)?.fretNumbersKnown, false)
+        XCTAssertTrue(tracker.setNut(at: ImagePoint(x: 100, y: 225)))
+        XCTAssertFalse(tracker.isAwaitingNut)
+        XCTAssertEqual(nutX(tracker.current) ?? 0, 100, accuracy: 0.5)
+    }
+
+    func testCancellingReturnsToAutomaticNumbers() {
+        var tracker = NeckTracker()
+        tracker.update(with: .success(detection()), at: 0)
+        tracker.isAwaitingNut = true
+        tracker.isAwaitingNut = false
+        XCTAssertEqual(tracker.update(with: .success(detection()), at: 0.25)?.fretNumbersKnown, true)
+    }
+
+    func testNutCanBeMovedWithoutTapping() {
+        var tracker = NeckTracker()
+        XCTAssertFalse(tracker.moveNut(by: 1))
+        tracker.update(with: .success(detection(nutAt: 1)), at: 0)
+        XCTAssertTrue(tracker.moveNut(by: -1))
+        XCTAssertEqual(nutX(tracker.current) ?? 0, 100, accuracy: 0.5)
+    }
+
+    func testTapIsForgottenWhenTheNeckIsLost() {
+        // After a long gap the guitar may have moved by a whole fret.
+        var tracker = NeckTracker()
+        tracker.update(with: .success(detection(known: false)), at: 0)
+        XCTAssertTrue(tracker.setNut(at: ImagePoint(x: 100, y: 225)))
+        XCTAssertEqual(tracker.update(with: .success(detection(known: false)), at: 9)?.fretNumbersKnown, false)
+    }
 }
 
 /// From picture to coaching cue, the path the app runs on every frame.
@@ -108,5 +183,21 @@ final class ImageToFeedbackTests: XCTestCase {
         let result = GeometryEngine().assess(observation: observation, target: StarterChords.cMajor,
                                              reference: NeckReference(visibleFrets: 4))
         XCTAssertEqual(result.cues, [])
+    }
+}
+
+final class AspectFitTests: XCTestCase {
+    func testTapMapsBackToThePictureInBothOrientations() throws {
+        for (w, h) in [(1080.0, 1920.0), (1920, 1080)] {
+            let fit = try XCTUnwrap(AspectFit(imageWidth: w, imageHeight: h, viewWidth: 820, viewHeight: 1180))
+            let point = ImagePoint(x: 300, y: 700)
+            let back = fit.imagePoint(at: fit.viewPoint(for: point))
+            XCTAssertEqual(back.x, point.x, accuracy: 0.001)
+            XCTAssertEqual(back.y, point.y, accuracy: 0.001)
+            let centre = fit.viewPoint(for: ImagePoint(x: w / 2, y: h / 2))
+            XCTAssertEqual(centre.x, 410, accuracy: 0.001)
+            XCTAssertEqual(centre.y, 590, accuracy: 0.001)
+        }
+        XCTAssertNil(AspectFit(imageWidth: 0, imageHeight: 10, viewWidth: 10, viewHeight: 10))
     }
 }

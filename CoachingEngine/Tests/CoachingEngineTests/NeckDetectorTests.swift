@@ -94,6 +94,14 @@ final class NeckDetectorTests: XCTestCase {
         }
     }
 
+    func testLastHandStillGuidesOnceTheHandIsGone() throws {
+        // The learner lifts the hand; the neck is where the hand was.
+        var neck = SyntheticNeck()
+        neck.drawsHand = false
+        let guide = neck.hand.withoutHand
+        assertMatches(try NeckDetector().detect(in: neck.render(), hand: guide).get(), neck)
+    }
+
     func testNoGuitarIsAFailureNotAGuess() {
         // Regression: the previous detector returned an invented grid.
         var neck = SyntheticNeck()

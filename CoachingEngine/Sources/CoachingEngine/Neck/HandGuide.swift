@@ -36,6 +36,13 @@ public struct HandGuide: Sendable {
         return fingertips.reduce(ImagePoint(x: 0, y: 0), +) * (1 / Double(fingertips.count))
     }
 
+    /// The same guide for a picture the hand has left: it still tells where the
+    /// neck was, but no longer covers anything.
+    public var withoutHand: HandGuide {
+        HandGuide(wrist: wrist, indexKnuckle: indexKnuckle, middleKnuckle: middleKnuckle,
+                  littleKnuckle: littleKnuckle, fingertips: fingertips, bones: [])
+    }
+
     func scaled(by k: Double) -> HandGuide {
         HandGuide(wrist: wrist * k, indexKnuckle: indexKnuckle * k, middleKnuckle: middleKnuckle * k,
                   littleKnuckle: littleKnuckle * k, fingertips: fingertips.map { $0 * k },
